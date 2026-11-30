@@ -2,6 +2,10 @@
 
 Native **Omarchy** status bar plugin, CLI helper, and Linux system configuration to control the single-zone RGB keyboard backlight on **Machenike L16** (and other **Uniwill / TongFang** OEM laptops) without Windows software or OpenRGB.
 
+<p align="center">
+  <img src="assets/panel.png" alt="Omarchy Keyboard RGB Bar Panel" width="360">
+</p>
+
 ## Features
 
 - **Omarchy Bar Widget (`<user>.kbd-rgb`):** Click the keyboard icon (`󰌌`) in the bar to open a native popup panel.

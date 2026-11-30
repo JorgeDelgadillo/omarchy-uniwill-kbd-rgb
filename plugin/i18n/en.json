@@ -1,0 +1,20 @@
+{
+  "title": "Keyboard RGB",
+  "status.theme": "SYNCED WITH THEME",
+  "status.custom": "CUSTOM COLOR",
+  "status.rainbow": "RAINBOW MODE",
+  "status.off": "BACKLIGHT OFF",
+  "status.unavailable": "DRIVER NOT LOADED",
+  "sync.label": "Sync with Omarchy theme",
+  "sync.desc": "Follow current theme accent (%1)",
+  "section.presets": "Presets",
+  "section.rgb": "Custom RGB",
+  "section.brightness": "Brightness",
+  "rainbow.label": "Rainbow animation",
+  "rainbow.desc": "Hardware color cycle",
+  "channel.r": "R",
+  "channel.g": "G",
+  "channel.b": "B",
+  "error.permissions": "Write permissions missing. Run: sudo ~/.local/bin/kbd-rgb-install-system",
+  "error.unavailable": "Keyboard LED not found. Load uniwill-laptop with force=1."
+}

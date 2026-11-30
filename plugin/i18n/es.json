@@ -1,0 +1,20 @@
+{
+  "title": "Teclado RGB",
+  "status.theme": "SINCRONIZADO CON TEMA",
+  "status.custom": "COLOR PERSONALIZADO",
+  "status.rainbow": "MODO ARCOÍRIS",
+  "status.off": "LUZ APAGADA",
+  "status.unavailable": "DRIVER NO CARGADO",
+  "sync.label": "Sincronizar con tema de Omarchy",
+  "sync.desc": "Usar color del tema actual (%1)",
+  "section.presets": "Colores rápidos",
+  "section.rgb": "Color RGB personalizado",
+  "section.brightness": "Brillo",
+  "rainbow.label": "Animación arcoíris",
+  "rainbow.desc": "Ciclo de colores por hardware",
+  "channel.r": "R",
+  "channel.g": "G",
+  "channel.b": "B",
+  "error.permissions": "Faltan permisos de escritura. Ejecuta: sudo ~/.local/bin/kbd-rgb-install-system",
+  "error.unavailable": "LED del teclado no detectado. Carga uniwill-laptop con force=1."
+}

@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Control Uniwill / Machenike L16 single-zone RGB keyboard backlight on Linux."""
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+LED_DIR = Path("/sys/class/leds/uniwill:multicolor:kbd_backlight")
+PLATFORM_DIR = Path("/sys/devices/platform/INOU0000:00")
+RAINBOW_PATH = PLATFORM_DIR / "rainbow_animation"
+
+HOME = Path.home()
+STATE_FILE = HOME / ".config" / "omarchy" / "kbd-rgb.json"
+THEME_DIR = HOME / ".local" / "state" / "omarchy" / "current" / "theme"
+
+HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+def normalize_hex(value: str) -> str | None:
+    if not value:
+        return None
+    m = HEX_RE.match(value.strip())
+    if not m:
+        return None
+    return "#" + m.group(1).lower()
+
+
+def hex_to_rgb255(hex_color: str) -> tuple[int, int, int]:
+    h = hex_color.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def rgb255_to_hex(r: int, g: int, b: int) -> str:
+    r = max(0, min(255, int(round(r))))
+    g = max(0, min(255, int(round(g))))
+    b = max(0, min(255, int(round(b))))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def write_sysfs(path: Path, value: str) -> None:
+    path.write_text(value + "\n", encoding="utf-8")
+
+
+def read_max_intensity() -> tuple[int, int, int]:
+    raw = read_text(LED_DIR / "multi_max_intensity")
+    if raw:
+        parts = raw.split()
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            return int(parts[0]), int(parts[1]), int(parts[2])
+    return 50, 50, 50
+
+
+def read_max_brightness() -> int:
+    raw = read_text(LED_DIR / "max_brightness")
+    if raw and raw.isdigit():
+        return int(raw)
+    return 4
+
+
+def read_hw_state() -> dict:
+    available = LED_DIR.is_dir()
+    writable = (
+        available
+        and os.access(LED_DIR / "brightness", os.W_OK)
+        and os.access(LED_DIR / "multi_intensity", os.W_OK)
+    )
+    max_b = read_max_brightness() if available else 4
+    max_i = read_max_intensity() if available else (50, 50, 50)
+
+    brightness = max_b
+    color = "#0000ff"
+    rainbow = False
+
+    if available:
+        raw_b = read_text(LED_DIR / "brightness")
+        if raw_b and raw_b.isdigit():
+            brightness = int(raw_b)
+
+        raw_i = read_text(LED_DIR / "multi_intensity")
+        if raw_i:
+            parts = raw_i.split()
+            if len(parts) == 3 and all(p.isdigit() for p in parts):
+                r = int(parts[0]) * 255 / max(1, max_i[0])
+                g = int(parts[1]) * 255 / max(1, max_i[1])
+                b = int(parts[2]) * 255 / max(1, max_i[2])
+                color = rgb255_to_hex(r, g, b)
+
+    if RAINBOW_PATH.is_file():
+        raw_r = read_text(RAINBOW_PATH)
+        rainbow = raw_r == "1"
+
+    return {
+        "available": available,
+        "writable": writable,
+        "brightness": brightness,
+        "maxBrightness": max_b,
+        "hwColor": color,
+        "rainbowAvailable": RAINBOW_PATH.is_file(),
+        "rainbowWritable": RAINBOW_PATH.is_file() and os.access(RAINBOW_PATH, os.W_OK),
+        "rainbow": rainbow,
+    }
+
+
+def read_theme_color() -> str:
+    # Prefer theme's explicit keyboard.rgb, fall back to accent in colors.toml.
+    kbd_rgb = read_text(THEME_DIR / "keyboard.rgb")
+    if kbd_rgb:
+        norm = normalize_hex(kbd_rgb.splitlines()[0])
+        if norm:
+            return norm
+
+    colors_toml = read_text(THEME_DIR / "colors.toml")
+    if colors_toml:
+        for line in colors_toml.splitlines():
+            m = re.match(r'^\s*accent\s*=\s*"([^"]+)"', line)
+            if m:
+                norm = normalize_hex(m.group(1))
+                if norm:
+                    return norm
+
+    return "#667dbb"
+
+
+def load_state(hw: dict) -> dict:
+    default = {
+        "mode": "theme",
+        "color": read_theme_color(),
+        "brightness": hw["brightness"] if hw["brightness"] > 0 else hw["maxBrightness"],
+        "rainbow": False,
+    }
+    if not STATE_FILE.is_file():
+        return default
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return default
+        mode = data.get("mode", default["mode"])
+        if mode not in ("theme", "custom"):
+            mode = "theme"
+        color = normalize_hex(str(data.get("color", ""))) or default["color"]
+        brightness = data.get("brightness", default["brightness"])
+        if not isinstance(brightness, int):
+            brightness = default["brightness"]
+        brightness = max(0, min(hw["maxBrightness"], brightness))
+        rainbow = bool(data.get("rainbow", False))
+        return {
+            "mode": mode,
+            "color": color,
+            "brightness": brightness,
+            "rainbow": rainbow,
+        }
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def save_state(state: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(STATE_FILE)
+
+
+def apply_hw(color_hex: str, brightness: int, rainbow: bool) -> None:
+    if not LED_DIR.is_dir():
+        raise RuntimeError(f"LED device not found: {LED_DIR}")
+
+    max_b = read_max_brightness()
+    brightness = max(0, min(max_b, int(brightness)))
+
+    if RAINBOW_PATH.is_file() and os.access(RAINBOW_PATH, os.W_OK):
+        write_sysfs(RAINBOW_PATH, "1" if rainbow else "0")
+
+    if not rainbow:
+        r255, g255, b255 = hex_to_rgb255(color_hex)
+        max_r, max_g, max_b_i = read_max_intensity()
+        r = int(round(r255 * max_r / 255))
+        g = int(round(g255 * max_g / 255))
+        b = int(round(b255 * max_b_i / 255))
+        write_sysfs(LED_DIR / "multi_intensity", f"{r} {g} {b}")
+
+    write_sysfs(LED_DIR / "brightness", str(brightness))
+
+
+def build_status() -> dict:
+    hw = read_hw_state()
+    state = load_state(hw)
+    theme_color = read_theme_color()
+    active_color = theme_color if state["mode"] == "theme" else state["color"]
+    return {
+        "available": hw["available"],
+        "writable": hw["writable"],
+        "mode": state["mode"],
+        "color": active_color,
+        "customColor": state["color"],
+        "themeColor": theme_color,
+        "brightness": hw["brightness"] if hw["available"] else state["brightness"],
+        "maxBrightness": hw["maxBrightness"],
+        "rainbow": state["rainbow"],
+        "rainbowAvailable": hw["rainbowAvailable"],
+        "rainbowWritable": hw["rainbowWritable"],
+    }
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "status"
+    hw = read_hw_state()
+    state = load_state(hw)
+
+    try:
+        if cmd == "status":
+            print(json.dumps(build_status()))
+            return 0
+
+        if cmd == "set-color":
+            if len(argv) < 3:
+                raise ValueError("Usage: kbd-rgb set-color #RRGGBB")
+            color = normalize_hex(argv[2])
+            if not color:
+                raise ValueError(f"Invalid hex color: {argv[2]}")
+            state["mode"] = "custom"
+            state["color"] = color
+            state["rainbow"] = False
+            if state["brightness"] == 0:
+                state["brightness"] = hw["maxBrightness"]
+            save_state(state)
+            apply_hw(color, state["brightness"], False)
+            print(json.dumps(build_status()))
+            return 0
+
+        if cmd == "set-brightness":
+            if len(argv) < 3 or not argv[2].isdigit():
+                raise ValueError("Usage: kbd-rgb set-brightness <0..4>")
+            level = max(0, min(hw["maxBrightness"], int(argv[2])))
+            state["brightness"] = level
+            save_state(state)
+            active_color = read_theme_color() if state["mode"] == "theme" else state["color"]
+            apply_hw(active_color, level, state["rainbow"])
+            print(json.dumps(build_status()))
+            return 0
+
+        if cmd == "set-mode":
+            if len(argv) < 3 or argv[2] not in ("theme", "custom"):
+                raise ValueError("Usage: kbd-rgb set-mode <theme|custom>")
+            state["mode"] = argv[2]
+            state["rainbow"] = False
+            save_state(state)
+            active_color = read_theme_color() if state["mode"] == "theme" else state["color"]
+            apply_hw(active_color, state["brightness"], False)
+            print(json.dumps(build_status()))
+            return 0
+
+        if cmd == "sync-theme":
+            state["mode"] = "theme"
+            state["rainbow"] = False
+            save_state(state)
+            apply_hw(read_theme_color(), state["brightness"], False)
+            print(json.dumps(build_status()))
+            return 0
+
+        if cmd == "set-rainbow":
+            if len(argv) < 3 or argv[2] not in ("0", "1", "true", "false"):
+                raise ValueError("Usage: kbd-rgb set-rainbow <0|1>")
+            enabled = argv[2] in ("1", "true")
+            state["rainbow"] = enabled
+            save_state(state)
+            active_color = read_theme_color() if state["mode"] == "theme" else state["color"]
+            apply_hw(active_color, state["brightness"], enabled)
+            print(json.dumps(build_status()))
+            return 0
+
+        if cmd == "apply":
+            if not hw["available"] or not hw["writable"]:
+                return 0
+            active_color = read_theme_color() if state["mode"] == "theme" else state["color"]
+            apply_hw(active_color, state["brightness"], state["rainbow"])
+            return 0
+
+        raise ValueError(f"Unknown command: {cmd}")
+    except PermissionError as exc:
+        print(json.dumps({"error": "permission_denied", "message": str(exc)}), file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(json.dumps({"error": "failed", "message": str(exc)}), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

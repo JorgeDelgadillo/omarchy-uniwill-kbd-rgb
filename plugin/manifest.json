@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "jdelgadillo.kbd-rgb",
+  "name": "Keyboard RGB",
+  "version": "1.0.0",
+  "author": "jdelgadillo",
+  "license": "MIT",
+  "description": "Control Machenike / Uniwill keyboard RGB color, brightness, and Omarchy theme sync from the bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Keyboard RGB",
+    "description": "Pick keyboard backlight color or sync it live with the Omarchy theme.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Please run with sudo: sudo $0" >&2
+  exit 1
+fi
+
+echo "==> Configuring uniwill-laptop to load automatically with force=1..."
+install -Dm644 /dev/stdin /etc/modules-load.d/uniwill-laptop.conf <<'EOF'
+uniwill-laptop
+EOF
+
+install -Dm644 /dev/stdin /etc/modprobe.d/uniwill-laptop.conf <<'EOF'
+options uniwill-laptop force=1
+EOF
+
+echo "==> Installing udev rules for non-root keyboard RGB control (group wheel)..."
+install -Dm644 /dev/stdin /etc/udev/rules.d/90-uniwill-kbd-backlight.rules <<'EOF'
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="uniwill:multicolor:kbd_backlight", \
+  RUN+="/bin/chgrp wheel /sys%p/brightness /sys%p/multi_intensity", \
+  RUN+="/bin/chmod 0664 /sys%p/brightness /sys%p/multi_intensity"
+
+ACTION=="add", SUBSYSTEM=="platform", KERNEL=="INOU0000:00", \
+  RUN+="/bin/chgrp wheel /sys%p/rainbow_animation /sys%p/breathing_in_suspend", \
+  RUN+="/bin/chmod 0664 /sys%p/rainbow_animation /sys%p/breathing_in_suspend"
+EOF
+
+echo "==> Loading driver (if not already loaded) and applying permissions now..."
+modprobe uniwill-laptop force=1 || true
+
+LED_DIR="/sys/class/leds/uniwill:multicolor:kbd_backlight"
+if [[ -d "$LED_DIR" ]]; then
+  chgrp wheel "$LED_DIR/brightness" "$LED_DIR/multi_intensity"
+  chmod 0664 "$LED_DIR/brightness" "$LED_DIR/multi_intensity"
+fi
+
+PLAT_DIR="/sys/devices/platform/INOU0000:00"
+if [[ -d "$PLAT_DIR" ]]; then
+  for f in rainbow_animation breathing_in_suspend; do
+    if [[ -e "$PLAT_DIR/$f" ]]; then
+      chgrp wheel "$PLAT_DIR/$f"
+      chmod 0664 "$PLAT_DIR/$f"
+    fi
+  done
+fi
+
+udevadm control --reload-rules
+
+if [[ -n "${SUDO_USER:-}" ]]; then
+  USER_HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+  if [[ -x "$USER_HOME/.local/bin/kbd-rgb" ]]; then
+    echo "==> Syncing keyboard with current Omarchy theme..."
+    su - "$SUDO_USER" -c "$USER_HOME/.local/bin/kbd-rgb sync-theme" >/dev/null || true
+  fi
+fi
+
+echo "==> Done! Your Machenike L16 keyboard RGB is ready and will persist across reboots."
